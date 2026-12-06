@@ -1,0 +1,5 @@
+# Local test dependencies. In Fabric, Python notebooks already include these.
+deltalake>=0.18
+pyarrow>=14
+requests>=2.31
+pytest>=8

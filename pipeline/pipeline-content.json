@@ -1,0 +1,259 @@
+{
+    "properties": {
+        "description": "Snapshots Fabric tenant settings, logs ADDED/REMOVED/CHANGED settings and alerts on changes. https://github.com/Majalis-al-Bayanat/fabric-tenant-settings-tracker",
+        "activities": [
+            {
+                "name": "NB_Tenant_Settings_Monitor",
+                "type": "TridentNotebook",
+                "dependsOn": [],
+                "policy": {
+                    "timeout": "0.00:30:00",
+                    "retry": 1,
+                    "retryIntervalInSeconds": 300,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "typeProperties": {
+                    "notebookId": "<notebook-guid>",
+                    "workspaceId": "<workspace-guid>",
+                    "parameters": {
+                        "KEY_VAULT_URL": {
+                            "value": "https://<key-vault-name>.vault.azure.net/",
+                            "type": "string"
+                        },
+                        "SECRET_TENANT_ID": {
+                            "value": "fabric-admin-spn-tenant-id",
+                            "type": "string"
+                        },
+                        "SECRET_CLIENT_ID": {
+                            "value": "fabric-admin-spn-client-id",
+                            "type": "string"
+                        },
+                        "SECRET_CLIENT_SECRET": {
+                            "value": "fabric-admin-spn-client-secret",
+                            "type": "string"
+                        },
+                        "WORKSPACE_ID": {
+                            "value": "<lakehouse-workspace-guid>",
+                            "type": "string"
+                        },
+                        "LAKEHOUSE_ID": {
+                            "value": "<lakehouse-guid>",
+                            "type": "string"
+                        },
+                        "SCHEMA_ENABLED_LAKEHOUSE": {
+                            "value": true,
+                            "type": "bool"
+                        },
+                        "BRONZE_SCHEMA": {
+                            "value": "bronze",
+                            "type": "string"
+                        },
+                        "SILVER_SCHEMA": {
+                            "value": "silver",
+                            "type": "string"
+                        },
+                        "MIN_ALERT_SEVERITY": {
+                            "value": "LOW",
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            {
+                "name": "Set exit_value",
+                "type": "SetVariable",
+                "dependsOn": [
+                    {
+                        "activity": "NB_Tenant_Settings_Monitor",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "typeProperties": {
+                    "variableName": "exit_value",
+                    "value": {
+                        "value": "@activity('NB_Tenant_Settings_Monitor').output.result.exitValue",
+                        "type": "Expression"
+                    }
+                }
+            },
+            {
+                "name": "If alerts",
+                "type": "IfCondition",
+                "dependsOn": [
+                    {
+                        "activity": "Set exit_value",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "typeProperties": {
+                    "expression": {
+                        "value": "@greater(int(json(variables('exit_value')).alert_count), 0)",
+                        "type": "Expression"
+                    },
+                    "ifTrueActivities": [
+                        {
+                            "name": "Set email_subject",
+                            "type": "SetVariable",
+                            "dependsOn": [],
+                            "policy": {
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "typeProperties": {
+                                "variableName": "email_subject",
+                                "value": {
+                                    "value": "@json(variables('exit_value')).email_subject",
+                                    "type": "Expression"
+                                }
+                            }
+                        },
+                        {
+                            "name": "Set email_body",
+                            "type": "SetVariable",
+                            "dependsOn": [
+                                {
+                                    "activity": "Set email_subject",
+                                    "dependencyConditions": [
+                                        "Succeeded"
+                                    ]
+                                }
+                            ],
+                            "policy": {
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "typeProperties": {
+                                "variableName": "email_body",
+                                "value": {
+                                    "value": "@json(variables('exit_value')).email_html",
+                                    "type": "Expression"
+                                }
+                            }
+                        },
+                        {
+                            "name": "Email alert",
+                            "type": "Office365Email",
+                            "dependsOn": [
+                                {
+                                    "activity": "Set email_body",
+                                    "dependencyConditions": [
+                                        "Succeeded"
+                                    ]
+                                }
+                            ],
+                            "policy": {
+                                "timeout": "0.00:10:00",
+                                "retry": 1,
+                                "retryIntervalInSeconds": 60,
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "typeProperties": {
+                                "to": "fabric-admins@contoso.com",
+                                "subject": "@variables('email_subject')",
+                                "body": "<p>@{variables('email_body')}</p>"
+                            },
+                            "externalReferences": {
+                                "connection": "<office365-outlook-connection-guid>"
+                            }
+                        }
+                    ],
+                    "ifFalseActivities": []
+                }
+            },
+            {
+                "name": "Set failure_message",
+                "type": "SetVariable",
+                "dependsOn": [
+                    {
+                        "activity": "NB_Tenant_Settings_Monitor",
+                        "dependencyConditions": [
+                            "Failed"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "typeProperties": {
+                    "variableName": "failure_message",
+                    "value": {
+                        "value": "@concat('Tenant settings monitor failed. Pipeline run: ', pipeline().RunId, ' | Error: ', activity('NB_Tenant_Settings_Monitor').error.message)",
+                        "type": "Expression"
+                    }
+                }
+            },
+            {
+                "name": "Email failure",
+                "type": "Office365Email",
+                "dependsOn": [
+                    {
+                        "activity": "Set failure_message",
+                        "dependencyConditions": [
+                            "Succeeded"
+                        ]
+                    }
+                ],
+                "policy": {
+                    "timeout": "0.00:10:00",
+                    "retry": 1,
+                    "retryIntervalInSeconds": 60,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "typeProperties": {
+                    "to": "fabric-admins@contoso.com",
+                    "subject": "[Fabric tenant settings] Monitor FAILED",
+                    "body": "<p>@{variables('failure_message')}</p>",
+                    "importance": "High"
+                },
+                "externalReferences": {
+                    "connection": "<office365-outlook-connection-guid>"
+                }
+            },
+            {
+                "name": "Fail pipeline",
+                "type": "Fail",
+                "dependsOn": [
+                    {
+                        "activity": "Email failure",
+                        "dependencyConditions": [
+                            "Completed"
+                        ]
+                    }
+                ],
+                "typeProperties": {
+                    "message": {
+                        "value": "@variables('failure_message')",
+                        "type": "Expression"
+                    },
+                    "errorCode": "TenantSettingsMonitorFailed"
+                }
+            }
+        ],
+        "variables": {
+            "exit_value": {
+                "type": "String"
+            },
+            "email_subject": {
+                "type": "String"
+            },
+            "email_body": {
+                "type": "String"
+            },
+            "failure_message": {
+                "type": "String"
+            }
+        }
+    }
+}
